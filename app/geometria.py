@@ -80,8 +80,8 @@ def rarear(pontos: list[dict]) -> list[dict]:
 
 
 # ---------- alinhamento fino pela malha ----------
-def ler_faces(obj) -> tuple[np.ndarray, np.ndarray]:
-    """Normais e áreas das faces triangulares de um OBJ aberto em modo binário."""
+def ler_faces(obj) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Normais, áreas e centros das faces triangulares de um OBJ aberto em modo binário."""
     v, f = [], []
     for linha in obj:
         if linha.startswith(b"v "):
@@ -94,7 +94,7 @@ def ler_faces(obj) -> tuple[np.ndarray, np.ndarray]:
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     area = np.linalg.norm(n, axis=1)
     ok = area > 0
-    return n[ok] / area[ok, None], area[ok]
+    return n[ok] / area[ok, None], area[ok], t[ok].mean(1)
 
 
 def alinhar(normais: np.ndarray, areas: np.ndarray, cima) -> list[float]:

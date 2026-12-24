@@ -63,7 +63,13 @@ const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMater
     #include <colorspace_fragment>
   }` }));
 const q = new THREE.Scene(); q.add(quad); const orto = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-window.pano = async (x, y, z, giro) => {
+const tripe = new THREE.Group(); tripe.visible = false; cena.add(tripe); // acompanha a câmera, como na vida real
+const cano = (a, b, raio) => { const d = b.clone().sub(a), m = new THREE.Mesh(new THREE.CylinderGeometry(raio, raio, d.length(), 10), new THREE.MeshBasicMaterial({ color: '#17181a' }));
+  m.position.copy(a).addScaledVector(d, .5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); tripe.add(m); };
+window.pano = async (x, y, z, giro, comTripe) => {
+  tripe.visible = !!comTripe; tripe.clear();
+  if (comTripe) { const V = (...a) => new THREE.Vector3(...a); cano(V(0, -.2, 0), V(0, .5 - y, 0), .012); for (let k = 0; k < 3; k++) { const a = k * 2.0944 + .4; cano(V(0, .55 - y, 0), V(.4 * Math.sin(a), .01 - y, .4 * Math.cos(a)), .012); } }
+  tripe.position.set(x, y, z); tripe.rotation.y = -giro;
   cubo.position.set(x, y, z); cubo.update(r, cena); r.setSize(2560, 1280, false);
   quad.material.uniforms.g.value = giro; r.render(q, orto); return b64(await blob());
 };

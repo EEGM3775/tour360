@@ -5,6 +5,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -77,8 +78,11 @@ def novo(c):
     return c.post("/api/espacos", json={"nome": "Sala"}).json()["id"]
 
 
+JPG = cv2.imencode(".jpg", np.full((64, 128, 3), 120, np.uint8))[1].tobytes()
+
+
 def fotos(c, id_, n=6):
-    return c.post(f"/api/espacos/{id_}/capturas", files=[("arquivos", (f"f{i}.jpg", b"x", "image/jpeg")) for i in range(n)])
+    return c.post(f"/api/espacos/{id_}/capturas", files=[("arquivos", (f"f{i}.jpg", JPG, "image/jpeg")) for i in range(n)])
 
 
 def esperar(c, id_, *estados):
@@ -101,6 +105,8 @@ def test_fluxo_completo(cli, motor):
     assert e["escala"] is None  # nunca inventa escala
     assert cli.get(f"/arquivos/{id_}/modelo.glb").content == b"glb"
     assert b"equirectangular" in motor.opcoes and b"reconstruction.json" in motor.opcoes
+    envios = b"".join(c for p, c in motor.chamadas if "/upload/" in p)
+    assert envios.count(b"_mask.png") == 6  # o tripé fica escondido do motor
 
 
 def test_motor_falha_vira_mensagem_e_registro(cli, motor):
@@ -278,3 +284,49 @@ def test_panorama_gigante_e_reduzido(tmp_path):
     menor = reduzir_panorama(g, tmp_path / "q")
     assert menor.parent.name == "q" and largura(menor) == limites.LARGURA_MAX_PANORAMA
     assert reduzir_panorama(p, tmp_path / "q") == p
+
+
+# ---------- tripé ----------
+def _sala_com_piso(tmp_path, com_tripe):
+    """Panoramas de um piso pintado, a 1,5 m, com ou sem um disco preto preso à câmera."""
+    g = np.random.default_rng(3)
+    piso = cv2.resize(g.integers(40, 220, (60, 60, 3), np.uint8), (1200, 1200), interpolation=cv2.INTER_CUBIC)  # 6 x 6 m
+    h, w = 360, 720
+    lon = ((np.arange(w) + 0.5) / w - 0.5) * 2 * np.pi
+    lat = (((np.arange(h) + 0.5) / h - 0.5) * np.pi)[:, None]
+    d = np.stack(np.broadcast_arrays(np.cos(lat) * np.sin(lon), np.sin(lat), np.cos(lat) * np.cos(lon)), -1)  # y para baixo
+    (tmp_path / "capturas").mkdir()
+    pontos, limpas = [], []
+    for i, (x, z) in enumerate([(-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]):
+        t = 1.5 / np.maximum(d[..., 1], 1e-3)
+        u, v = (x + d[..., 0] * t + 3) * 200, (3 - (z - d[..., 2] * t)) * 200  # câmera olha para -Z do mundo
+        img = cv2.remap(piso, u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderValue=(200, 200, 200))
+        img[d[..., 1] < 0.05] = 200
+        limpas.append(img.copy())
+        if com_tripe:
+            img[h - 24:] = 15  # 12 graus
+            img[h - 36 : h - 24, ::120] = img[h - 36 : h - 24, 1::120] = img[h - 36 : h - 24, 2::120] = 15
+        cv2.imwrite(str(tmp_path / "capturas" / f"p{i}.png"), img)
+        pontos.append({"foto": f"capturas/p{i}.png", "pos": [x, 1.5, z], "matriz": [1, 0, 0, 0, -1, 0, 0, 0, -1]})
+    c = np.stack(np.meshgrid(np.linspace(-3, 3, 60), [0.0], np.linspace(-3, 3, 60)), -1).reshape(-1, 3)
+    return pontos, limpas, (np.tile([0.0, 1, 0], (len(c), 1)), np.ones(len(c)), c)
+
+
+def test_tripe_sai_e_o_piso_real_aparece(tmp_path):
+    from app import tripe
+    pontos, limpas, malha = _sala_com_piso(tmp_path, True)
+    r = tripe.limpar(tmp_path, pontos, [0, 0, 0, 1], malha)
+    assert 12 <= r["graus"] <= 24
+    meio = pontos[4]
+    assert meio["foto"] == "limpas/p4_png.jpg"
+    nova, antiga = tripe.ler(tmp_path / meio["foto"]), tripe.ler(tmp_path / "capturas/p4.png")
+    erro = lambda a: np.abs(a[-24:].astype(int) - limpas[4][-24:]).mean()
+    assert erro(nova) < 0.15 * erro(antiga)
+    assert np.abs(nova[:250].astype(int) - limpas[4][:250]).mean() < 2  # o resto da foto fica como estava
+
+
+def test_sem_tripe_nao_mexe(tmp_path):
+    from app import tripe
+    pontos, _, malha = _sala_com_piso(tmp_path, False)
+    assert tripe.limpar(tmp_path, pontos, [0, 0, 0, 1], malha) is None
+    assert pontos[0]["foto"] == "capturas/p0.png" and not (tmp_path / "limpas").exists()

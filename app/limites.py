@@ -29,3 +29,9 @@ LARGURA_MAX_PANORAMA = 5888
 VALIDADE_CODIGO_S = 600
 TENTATIVAS_CODIGO = 5
 BLOQUEIO_CODIGO_S = 60
+
+# tripé nos panoramas, em graus a partir da vertical para baixo (1,5 m de altura: 20 graus = 55 cm de raio)
+TRIPE_MASCARA_GRAUS = 20  # escondido do motor 3D
+TRIPE_MAX_GRAUS = 32  # maior remoção; além disso já não é tripé
+TRIPE_RASANTE_GRAUS = 76  # vizinho que vê o piso mais deitado que isto não serve
+TRIPE_VIZINHOS = 6

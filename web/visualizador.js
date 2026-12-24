@@ -211,7 +211,9 @@ function material(projetado) {
 }
 function aplicarCorte() {
   const f = modo === 'dentro' ? 1 : +$('altura').value;
-  const y = f >= 1 ? 1e9 : piso + (caixa.max.y - piso) * f;
+  // sem corte pedido, some só a casca do teto, que visto de cima deixa riscos; com outro andar acima, nada some
+  const casca = modo !== 'dentro' && !corpo.forEachSplat && caixa.max.y - teto < (teto - piso) * .2 ? piso + (teto - piso) * .95 : 1e9;
+  const y = f >= 1 ? casca : Math.min(casca, piso + (caixa.max.y - piso) * f);
   corte.constant = y;
   if (splat) splat.position.y = Math.min(y, caixa.max.y + tamanho * 50);
   lajes.position.y = Math.min(y, teto);
