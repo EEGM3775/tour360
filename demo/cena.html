@@ -40,7 +40,16 @@ caixa(5.9, 0, .1, 1.6, .5, 2, '#46618a'); caixa(6.9, 0, 4.3, 1, 1.1, .6, '#7a6b3
 
 const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 document.body.append(r.domElement);
-const blob = async () => (await (await fetch(r.domElement.toDataURL('image/jpeg', .92))).arrayBuffer());
+// Ruído de sensor: sem ele, parede de cor perfeitamente uniforme conta como "não vista" na textura do ODM.
+const papel = document.createElement('canvas'), g2 = papel.getContext('2d', { willReadFrequently: true });
+const ruido = Float32Array.from({ length: 1 << 20 }, () => 2.2 * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(6.2831853 * rnd()));
+const blob = async () => {
+  papel.width = r.domElement.width; papel.height = r.domElement.height; g2.drawImage(r.domElement, 0, 0);
+  const d = g2.getImageData(0, 0, papel.width, papel.height), n = d.data, ini = Math.floor(rnd() * ruido.length);
+  for (let i = 0; i < n.length; i++) if (i % 4 !== 3) n[i] += ruido[(ini + i) % ruido.length];
+  g2.putImageData(d, 0, 0);
+  return (await fetch(papel.toDataURL('image/jpeg', .92))).arrayBuffer();
+};
 const b64 = b => { let o = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 8192) o += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(o); };
 const alvo = new THREE.WebGLCubeRenderTarget(1024, { generateMipmaps: false }); const cubo = new THREE.CubeCamera(.02, 40, alvo);
 const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -54,7 +63,13 @@ const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMater
     #include <colorspace_fragment>
   }` }));
 const q = new THREE.Scene(); q.add(quad); const orto = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-window.pano = async (x, y, z, giro) => {
+const tripe = new THREE.Group(); tripe.visible = false; cena.add(tripe); // acompanha a câmera, como na vida real
+const cano = (a, b, raio) => { const d = b.clone().sub(a), m = new THREE.Mesh(new THREE.CylinderGeometry(raio, raio, d.length(), 10), new THREE.MeshBasicMaterial({ color: '#17181a' }));
+  m.position.copy(a).addScaledVector(d, .5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); tripe.add(m); };
+window.pano = async (x, y, z, giro, comTripe) => {
+  tripe.visible = !!comTripe; tripe.clear();
+  if (comTripe) { const V = (...a) => new THREE.Vector3(...a); cano(V(0, -.2, 0), V(0, .5 - y, 0), .012); for (let k = 0; k < 3; k++) { const a = k * 2.0944 + .4; cano(V(0, .55 - y, 0), V(.4 * Math.sin(a), .01 - y, .4 * Math.cos(a)), .012); } }
+  tripe.position.set(x, y, z); tripe.rotation.y = -giro;
   cubo.position.set(x, y, z); cubo.update(r, cena); r.setSize(2560, 1280, false);
   quad.material.uniforms.g.value = giro; r.render(q, orto); return b64(await blob());
 };

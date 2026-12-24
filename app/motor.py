@@ -11,9 +11,10 @@ import time
 import zipfile
 from pathlib import Path
 
+import cv2
 import httpx
 
-from . import limites
+from . import limites, tripe
 from .acervo import Acervo, NaoEncontrado
 from .geometria import alinhar, ler_faces, ler_reconstrucao, quaternion_entre
 from .imagem import sem_gps
@@ -64,6 +65,41 @@ def extrair_quadros(video: Path, destino: Path) -> int:
     if feito.returncode or not n:
         raise ErroMotor(f"Não consegui extrair imagens do vídeo {video.name}.")
     return n
+
+
+def largura(img: Path) -> int:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width",
+                        "-of", "csv=p=0", str(img)], capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip().strip(","))
+    except ValueError:
+        raise ErroMotor(f"Não consegui ler a imagem {img.name}.") from None
+
+
+def reduzir_panorama(img: Path, destino: Path) -> Path:
+    """Cópia menor para o motor e o visualizador; a original fica guardada em capturas/."""
+    if largura(img) <= limites.LARGURA_MAX_PANORAMA:
+        return img
+    menor = destino / f"{img.name.replace('.', '_')}.jpg"
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(img), "-vf",
+                        f"scale={limites.LARGURA_MAX_PANORAMA}:-2:flags=lanczos", "-q:v", "2", str(menor)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise ErroMotor(f"Não consegui reduzir a imagem {img.name}.")
+    return menor
+
+
+def arquivos_do_motor(img: Path, tipo: str) -> list[tuple[str, bytes]]:
+    """O que segue para o motor: a foto sem GPS e, no 360, a máscara que esconde o tripé."""
+    if tipo != "360":
+        return [(img.name, sem_gps(img.read_bytes()))]
+    try:
+        foto, mascara = tripe.esconder(tripe.ler(img))
+    except ValueError:
+        raise ErroMotor(f"Não consegui ler a imagem {img.name}.") from None
+    extra = [cv2.IMWRITE_JPEG_QUALITY, 95] if img.suffix.lower() in (".jpg", ".jpeg") else []
+    return [(img.name, cv2.imencode(img.suffix, foto, extra)[1].tobytes()),
+            (f"{img.stem}_mask.png", cv2.imencode(".png", mascara)[1].tobytes())]
 
 
 class Motor:
@@ -159,6 +195,10 @@ class Motor:
         if len(imagens) < limites.MIN_IMAGENS:
             raise ErroMotor(f"São necessárias pelo menos {limites.MIN_IMAGENS} imagens; há {len(imagens)}.")
 
+        if tipo == "360":
+            self.acervo.mudar(id_, mensagem="Ajustando o tamanho dos panoramas")
+            imagens = [reduzir_panorama(i, quadros) for i in imagens]
+
         with self._cliente() as c:
             # multipart obrigatório: em urlencoded o NodeODM ignora todas as opções sem avisar
             r = c.post("/task/new/init", files={k: (None, v) for k, v in {
@@ -171,10 +211,11 @@ class Motor:
             for i, img in enumerate(imagens, 1):
                 if not self._vivo(id_):
                     return self._descartar(tarefa)
-                r = c.post(f"/task/new/upload/{tarefa}", files={"images": (img.name, sem_gps(img.read_bytes()))})
-                r.raise_for_status()
-                if r.json().get("error"):
-                    raise ErroMotor(f"O motor recusou {img.name}: {r.json()['error']}")
+                for nome, dados in arquivos_do_motor(img, tipo):
+                    r = c.post(f"/task/new/upload/{tarefa}", files={"images": (nome, dados)})
+                    r.raise_for_status()
+                    if r.json().get("error"):
+                        raise ErroMotor(f"O motor recusou {nome}: {r.json()['error']}")
                 self.acervo.mudar(id_, mensagem=f"Enviando imagens ({i}/{len(imagens)})", progresso=round(5 * i / len(imagens)))
             r = c.post(f"/task/new/commit/{tarefa}")
             r.raise_for_status()
@@ -225,8 +266,11 @@ class Motor:
                 with zip_.open("wb") as f:
                     for bloco in r.iter_bytes(1 << 20):
                         f.write(bloco)
+        self.acervo.mudar(id_, progresso=97, mensagem="Montando o tour" + (" e apagando o tripé" if tipo == "360" else ""))
         campos = instalar_resultado(zip_, pasta, tipo)
         zip_.unlink()
+        if not self._vivo(id_):  # cancelado enquanto montava
+            return self._descartar(tarefa)
         self.acervo.mudar(id_, estado="pronto", progresso=100, mensagem="", tarefa=None, escala=None, notas=[], **campos)
         self._descartar(tarefa)
 
@@ -249,12 +293,24 @@ def instalar_resultado(zip_: Path, pasta: Path, tipo: str) -> dict:
             raise ErroMotor(str(e)) from None
         cima = campos.pop("cima")
         campos["rotacao"] = quaternion_entre(cima, [0, 1, 0])
+        malha = None
         if obj:  # o GLB vem comprimido; o OBJ traz a mesma malha em texto
             try:
                 with z.open(obj) as f:
-                    campos["rotacao"] = alinhar(*ler_faces(f), cima)
+                    malha = ler_faces(f)
+                campos["rotacao"] = alinhar(*malha[:2], cima)
             except (ValueError, IndexError):
                 log.exception("não alinhei pela malha; fica só a vertical das câmeras")
     for p in campos["pontos"]:
         p["foto"] = next((f"{d}/{p['foto']}" for d in ("capturas", "quadros") if (pasta / d / p["foto"]).is_file()), None)
+    shutil.rmtree(pasta / "limpas", ignore_errors=True)
+    if tipo == "360" and malha:
+        fotos = [p["foto"] for p in campos["pontos"]]
+        try:
+            feito = tripe.limpar(pasta, campos["pontos"], campos["rotacao"], malha)
+            log.info("tripé: %s", feito or "nenhum encontrado")
+        except Exception:  # o tour vale mesmo com o tripé aparecendo
+            log.exception("não apaguei o tripé")
+            for p, foto in zip(campos["pontos"], fotos):
+                p["foto"] = foto
     return {**campos, "modelo": {"arquivo": "modelo.glb", "formato": "malha"}}

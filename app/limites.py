@@ -21,3 +21,17 @@ QUALIDADES = {
     "normal": {"pc-quality": "medium", "feature-quality": "high", "mesh-size": 300000},
     "alta": {"pc-quality": "high", "feature-quality": "ultra", "mesh-size": 600000},
 }
+
+# panorama maior que isto é reduzido antes do processamento (a X6 chega a 15520 px de largura)
+LARGURA_MAX_PANORAMA = 5888
+
+# celular na rede Wi-Fi
+VALIDADE_CODIGO_S = 600
+TENTATIVAS_CODIGO = 5
+BLOQUEIO_CODIGO_S = 60
+
+# tripé nos panoramas, em graus a partir da vertical para baixo (1,5 m de altura: 20 graus = 55 cm de raio)
+TRIPE_MASCARA_GRAUS = 20  # escondido do motor 3D
+TRIPE_MAX_GRAUS = 32  # maior remoção; além disso já não é tripé
+TRIPE_RASANTE_GRAUS = 76  # vizinho que vê o piso mais deitado que isto não serve
+TRIPE_VIZINHOS = 6

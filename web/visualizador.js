@@ -5,21 +5,25 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { api, el, avisar } from './comum.js';
+import { acharParedes } from './paredes.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 const $ = id => document.getElementById(id);
 const V = (...a) => new THREE.Vector3(...a);
 const id = new URLSearchParams(location.search).get('id');
 const FOV = 75;
+const noApp = navigator.userAgent.includes('Tour360App');          // aberto dentro do aplicativo Android
+const leve = noApp || matchMedia('(pointer: coarse)').matches; // celular tem pouca memória de vídeo
 
 let espaco, corpo, splat = null;          // corpo = malha ou splat
-let caixa, piso = 0, tamanho = 1, olho = 1; // no mundo, em unidades do modelo
+let caixa, piso = 0, teto = 0, tamanho = 1, olho = 1; // no mundo, em unidades do modelo
 let pontos = [], atual = null, modo = null, voo = null;
 let ferramenta = null, medidas = [], rascunho = [];
 let yaw = 0, pitch = 0;
+let paredes = null; // calculadas na primeira vez que a maquete ou a planta aparece
 
 // ---------- cena ----------
-const render = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+const render = new THREE.WebGLRenderer({ antialias: true });
 render.setPixelRatio(Math.min(devicePixelRatio, 2));
 render.localClippingEnabled = true;
 $('tela').append(render.domElement);
@@ -27,6 +31,7 @@ const cena = new THREE.Scene(); cena.background = new THREE.Color('#1b2129');
 const mundo = new THREE.Group(); cena.add(mundo);          // referencial do modelo -> Y para cima
 const guias = new THREE.Group(); cena.add(guias);          // linhas de medição
 const discos = new THREE.Group(); cena.add(discos);        // pontos de captura no piso
+const lajes = new THREE.Group(); cena.add(lajes);          // miolo das paredes, visto de cima
 const persp = new THREE.PerspectiveCamera(FOV, 1, .01, 1000);
 const orto = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 1000);
 let cam = persp;
@@ -62,7 +67,7 @@ function textura(p) {
   if (!cachePano.has(p)) {
     cachePano.set(p, (async () => {
       const r = await fetch(`/arquivos/${id}/${p.foto}`); if (!r.ok) throw new Error('foto ausente');
-      const max = Math.min(render.capabilities.maxTextureSize, 8192);
+      const max = Math.min(render.capabilities.maxTextureSize, leve ? 4096 : 8192);
       let img = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY' });
       if (img.width > max) img = await createImageBitmap(img, { resizeWidth: max, resizeHeight: Math.round(img.height * max / img.width) });
       const t = new THREE.Texture(img);
@@ -73,7 +78,7 @@ function textura(p) {
   }
   const pronta = cachePano.get(p); cachePano.delete(p); cachePano.set(p, pronta); // mais recente no fim
   for (const [k, v] of cachePano) {
-    if (cachePano.size <= 8) break;
+    if (cachePano.size <= (leve ? 5 : 8)) break;
     if (k === atual || k === p || k === voo?.para) continue;
     cachePano.delete(k); v.then(t => { t.dispose(); t.image.close?.(); }, () => {});
   }
@@ -147,6 +152,11 @@ function medirEspaco() {
     const alt = pontos.map(p => baixo(p.mundo)).filter(h => h !== null).sort((x, y) => x - y);
     if (alt.length) piso = alt[Math.floor(alt.length * .4)];
   }
+  teto = caixa.max.y; // o topo da caixa tem ruído; o teto de verdade é o que está logo acima das câmeras
+  if (pontos.length && !corpo.forEachSplat) {
+    const alt = pontos.map(p => tocar(p.mundo, V(0, 1, 0))?.point.y).filter(h => h !== undefined).sort((x, y) => x - y);
+    if (alt.length >= pontos.length / 2) teto = Math.min(teto, alt[alt.length >> 1]);
+  }
   const alturas = pontos.map(p => p.mundo.y - piso).sort((x, y) => x - y);
   olho = alturas.length ? alturas[alturas.length >> 1] : espaco.tipo === 'importado' && espaco.escala ? 1.5 / espaco.escala : Math.max(.01, (caixa.max.y - piso) * .58);
   persp.near = tamanho / 3000; persp.far = tamanho * 60; persp.updateProjectionMatrix();
@@ -168,6 +178,34 @@ function desenharDiscos() {
   }
 }
 
+// ---------- paredes ----------
+function triangulos() {
+  let n = 0; const v = V(), malhas = []; corpo.updateWorldMatrix(true, true);
+  corpo.traverse(o => { if (o.isMesh) { malhas.push(o); n += (o.geometry.index ?? o.geometry.attributes.position).count; } });
+  const t = new Float32Array(n * 3); let k = 0;
+  for (const o of malhas) { const p = o.geometry.attributes.position, ix = o.geometry.index; for (let i = 0; i < (ix ?? p).count; i++, k += 3) v.fromBufferAttribute(p, ix ? ix.getX(i) : i).applyMatrix4(o.matrixWorld).toArray(t, k); }
+  return t;
+}
+function desenharParedes() {
+  const liga = $('paredes').checked && modo !== 'dentro' && !corpo.forEachSplat;
+  if (liga && !paredes) {
+    paredes = acharParedes(triangulos(), { piso, teto, metro: espaco.escala ? 1 / espaco.escala : olho / 1.5 });
+    lajes.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); lajes.clear();
+    for (const [lista, cor, soPlanta] of [[paredes.simples, '#8d99a8', true], [paredes.duplas, '#f1f3f5', false]]) {
+      if (!lista.length) continue;
+      const g = new THREE.BufferGeometry().setFromPoints(lista.flatMap(({ cantos: [a, b, c, d] }) => [a, b, c, a, c, d].map(([x, z]) => V(x, 0, z))));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: cor, side: THREE.DoubleSide })); m.userData.soPlanta = soPlanta; lajes.add(m);
+    }
+    lajes.traverse(o => { o.raycast = () => {}; }); // não atrapalha cliques
+  }
+  lajes.visible = liga;
+  lajes.children.forEach(o => { o.visible = modo === 'planta' || !o.userData.soPlanta; o.material.depthTest = modo !== 'planta'; o.renderOrder = modo === 'planta' ? 2 : 0; });
+  const d = paredes?.duplas.length;
+  $('paredesinfo').textContent = !liga ? '' : !d ? 'Nenhuma parede foi vista dos dois lados.' : !espaco.escala ? 'Defina a escala em Medir para ver em cm.' : modo === 'casa' ? 'As medidas aparecem na Planta.' : '';
+  $('paredesinfo').hidden = !$('paredesinfo').textContent;
+  rotulos();
+}
+
 // ---------- modos ----------
 function material(projetado) {
   if (corpo.forEachSplat) return;
@@ -175,9 +213,12 @@ function material(projetado) {
 }
 function aplicarCorte() {
   const f = modo === 'dentro' ? 1 : +$('altura').value;
-  const y = f >= 1 ? 1e9 : piso + (caixa.max.y - piso) * f;
+  // sem corte pedido, some só a casca do teto, que visto de cima deixa riscos; com outro andar acima, nada some
+  const casca = modo !== 'dentro' && !corpo.forEachSplat && caixa.max.y - teto < (teto - piso) * .2 ? piso + (teto - piso) * .95 : 1e9;
+  const y = f >= 1 ? casca : Math.min(casca, piso + (caixa.max.y - piso) * f);
   corte.constant = y;
   if (splat) splat.position.y = Math.min(y, caixa.max.y + tamanho * 50);
+  lajes.position.y = Math.min(y, teto);
 }
 async function mudarModo(novo, { ponto, voar = true } = {}) {
   if (novo === modo && !ponto) return;
@@ -185,7 +226,7 @@ async function mudarModo(novo, { ponto, voar = true } = {}) {
   document.querySelectorAll('[data-modo]').forEach(b => b.setAttribute('aria-pressed', b.dataset.modo === novo));
   orbita.enabled = novo === 'casa'; mapa.enabled = novo === 'planta';
   $('corte').hidden = novo === 'dentro';
-  aplicarCorte();
+  aplicarCorte(); desenharParedes();
   const centro = caixa.getCenter(V());
   if (novo === 'dentro') {
     cam = persp;
@@ -345,6 +386,8 @@ function rotulos() {
     const meio = m.ps.reduce((s, p) => s.add(p), V()).divideScalar(m.ps.length);
     por(el('span', { className: 'cota' }, m.tipo === 'area' ? superficie(areaDe(m.ps)) : comprimento(m.ps[0].distanceTo(m.ps[1]))), meio, true);
   }
+  if (modo === 'planta' && lajes.visible && espaco.escala) for (const p of paredes?.duplas ?? [])
+    por(el('span', { className: 'cota' }, `${num(p.espessura * espaco.escala * 100, 0)} cm`), V(p.meio[0], piso, p.meio[1]), true);
   for (const n of espaco.notas) {
     const b = el('button', { className: 'pino', title: n.titulo, ariaLabel: `Nota: ${n.titulo}`, onclick: () => verNota(n) }); b.style.background = n.cor;
     por(b, noMundo(n.pos), false);
@@ -364,7 +407,7 @@ function posicionarRotulos() {
 
 // ---------- painéis ----------
 let painel = null;
-const salvar = async campos => { try { espaco = { ...espaco, ...await api(`/api/espacos/${id}`, 'PATCH', campos) }; rotulos(); return true; } catch (e) { avisar(e.message); return false; } };
+const salvar = async campos => { try { espaco = { ...espaco, ...await api(`/api/espacos/${id}`, 'PATCH', campos) }; if (campos.escala) { paredes = null; desenharParedes(); } else rotulos(); return true; } catch (e) { avisar(e.message); return false; } };
 function mostrar(...nos) { $('painel').replaceChildren(el('button', { className: 'fechar', ariaLabel: 'Fechar', onclick: () => abrirPainel(null) }, '×'), ...nos); $('painel').hidden = false; }
 function abrirPainel(qual) {
   if (qual !== painel) rascunho = [];
@@ -421,9 +464,9 @@ function editarNota(n, nova) {
 function painelMais() {
   const nos = [el('h2', {}, 'Mais')];
   nos.push(el('button', { onclick: copiarLink }, 'Copiar link desta vista'));
-  nos.push(el('button', { onclick: () => { desenhar(); dom.toBlob(b => { const a = el('a', { href: URL.createObjectURL(b), download: `${espaco.nome}-${modo}.png` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }); } }, 'Salvar imagem desta vista'));
-  nos.push(el('a', { className: 'botao', href: `/arquivos/${id}/${espaco.modelo.arquivo}`, download: `${espaco.nome}${espaco.modelo.arquivo.replace('modelo', '')}` }, 'Baixar modelo 3D'));
-  nos.push(el('button', { onclick: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen() }, 'Tela cheia'));
+  if (!noApp) nos.push(el('button', { onclick: () => { desenhar(); dom.toBlob(b => { const a = el('a', { href: URL.createObjectURL(b), download: `${espaco.nome}-${modo}.png` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }); } }, 'Salvar imagem desta vista'));
+  if (!noApp) nos.push(el('a', { className: 'botao', href: `/arquivos/${id}/${espaco.modelo.arquivo}`, download: `${espaco.nome}${espaco.modelo.arquivo.replace('modelo', '')}` }, 'Baixar modelo 3D'));
+  if (!noApp) nos.push(el('button', { onclick: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen() }, 'Tela cheia'));
   if (atual?.foto && espaco.tipo === 'fotos') nos.push(el('a', { className: 'botao', href: `/arquivos/${id}/${atual.foto}`, target: '_blank' }, 'Ver a foto deste ponto'));
   nos.push(el('h3', {}, 'Modelo torto ou deitado?'), el('div', { className: 'linha' }, ...[['Tombar', [1, 0, 0], 90], ['Virar de lado', [0, 0, 1], 90], ['Girar', [0, 1, 0], 15]].map(([nome, eixo, g]) => el('button', { onclick: () => girar(eixo, g) }, nome))));
   mostrar(...nos);
@@ -431,7 +474,7 @@ function painelMais() {
 async function girar(eixo, graus) {
   const q = new THREE.Quaternion().setFromAxisAngle(V(...eixo), graus * Math.PI / 180).multiply(new THREE.Quaternion().fromArray(espaco.rotacao));
   if (!await salvar({ rotacao: q.toArray() })) return;
-  medidas = []; atual = null; medirEspaco(); desenharDiscos(); const m = modo; modo = null; await mudarModo(m === 'dentro' ? 'casa' : m, { voar: false }); abrirPainel('mais');
+  medidas = []; atual = null; paredes = null; medirEspaco(); desenharDiscos(); const m = modo; modo = null; await mudarModo(m === 'dentro' ? 'casa' : m, { voar: false }); abrirPainel('mais');
 }
 async function copiarLink() {
   const h = new URLSearchParams({ modo }); if (modo === 'dentro') { if (atual) h.set('p', pontos.indexOf(atual)); h.set('y', yaw.toFixed(3)); h.set('v', pitch.toFixed(3)); }
@@ -466,6 +509,7 @@ function redimensionar() {
 // ---------- início ----------
 addEventListener('resize', redimensionar);
 $('altura').addEventListener('input', aplicarCorte);
+$('paredes').addEventListener('change', desenharParedes);
 document.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => mudarModo(b.dataset.modo));
 document.querySelectorAll('[data-painel]').forEach(b => b.onclick = () => abrirPainel(painel === b.dataset.painel ? null : b.dataset.painel));
 try {
@@ -474,6 +518,7 @@ try {
   if (!espaco.modelo) throw new Error('Este espaço ainda não tem modelo 3D.');
   const url = `/arquivos/${id}/${espaco.modelo.arquivo}`;
   corpo = espaco.modelo.formato === 'splat' ? await carregarSplat(url) : await carregarMalha(url);
+  $('paredes').parentElement.hidden = !!corpo.forEachSplat; // splat não tem superfície para medir
   if (splat) $('altura').value = .85; // splat não tem "lado de trás": o corte é que tira o teto
   mundo.add(corpo); medirEspaco(); desenharDiscos(); redimensionar();
   const h = new URLSearchParams(location.hash.slice(1)), m = h.get('modo'), p = pontos[+(h.get('p') ?? NaN)];
@@ -482,5 +527,5 @@ try {
   else await mudarModo(['casa', 'planta'].includes(m) ? m : 'casa', { voar: false });
   $('carregando').hidden = true; $('barra').hidden = false;
   render.setAnimationLoop(quadro);
-  window.tour360 = { estado: () => ({ modo, voando: !!voo, ponto: pontos.indexOf(atual), pontos: pontos.length, piso, olho, tamanho, medidas: medidas.map(m => m.ps.map(p => p.toArray())), yaw, pitch }), projetar: a => V(...a).project(cam).toArray(), pontos: () => pontos.map(p => p.mundo.toArray()) }; // usado nos testes
+  window.tour360 = { estado: () => ({ modo, voando: !!voo, ponto: pontos.indexOf(atual), pontos: pontos.length, piso, olho, tamanho, medidas: medidas.map(m => m.ps.map(p => p.toArray())), paredes: paredes?.duplas.map(p => p.espessura), yaw, pitch }), projetar: a => V(...a).project(cam).toArray(), pontos: () => pontos.map(p => p.mundo.toArray()) }; // usado nos testes
 } catch (e) { console.error(e); $('carregando').replaceChildren(el('p', {}, e.message || 'Não consegui abrir o modelo.'), el('a', { href: '/', className: 'botao' }, 'Voltar aos espaços')); }

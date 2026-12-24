@@ -5,6 +5,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -77,8 +78,11 @@ def novo(c):
     return c.post("/api/espacos", json={"nome": "Sala"}).json()["id"]
 
 
+JPG = cv2.imencode(".jpg", np.full((64, 128, 3), 120, np.uint8))[1].tobytes()
+
+
 def fotos(c, id_, n=6):
-    return c.post(f"/api/espacos/{id_}/capturas", files=[("arquivos", (f"f{i}.jpg", b"x", "image/jpeg")) for i in range(n)])
+    return c.post(f"/api/espacos/{id_}/capturas", files=[("arquivos", (f"f{i}.jpg", JPG, "image/jpeg")) for i in range(n)])
 
 
 def esperar(c, id_, *estados):
@@ -101,6 +105,8 @@ def test_fluxo_completo(cli, motor):
     assert e["escala"] is None  # nunca inventa escala
     assert cli.get(f"/arquivos/{id_}/modelo.glb").content == b"glb"
     assert b"equirectangular" in motor.opcoes and b"reconstruction.json" in motor.opcoes
+    envios = b"".join(c for p, c in motor.chamadas if "/upload/" in p)
+    assert envios.count(b"_mask.png") == 6  # o tripé fica escondido do motor
 
 
 def test_motor_falha_vira_mensagem_e_registro(cli, motor):
@@ -219,3 +225,116 @@ def test_gps_sai_e_o_resto_da_foto_fica():
     assert depois.getexif()[0x0110] == "Celular" and depois.getexif()[0x0112] == 6
     assert antes.tobytes() == depois.tobytes()
     assert sem_gps(b"x") == b"x"
+
+
+# ---------- celular na rede ----------
+def test_apagar_uma_captura(cli):
+    id_ = novo(cli); fotos(cli, id_)
+    for nome in ("f2.jpg", "f2.jpg", "..%2Fespaco.json"):  # repetir não é erro, e nada fora da pasta é tocado
+        assert cli.delete(f"/api/espacos/{id_}/capturas/{nome}").status_code in (204, 404, 405)
+    assert cli.get(f"/api/espacos/{id_}").json()["capturas"] == 5
+    assert cli.delete("/api/espacos/zzzzzzzzzz/capturas/f1.jpg").status_code == 404
+
+
+@pytest.fixture
+def rede(tmp_path):
+    """Mesmo aplicativo visto pelas duas portas."""
+    app = criar_app(tmp_path / "dados", "http://127.0.0.1:9", 0.02, porta_rede=8091)
+    with TestClient(app, base_url="http://localhost:8090") as pc, TestClient(app, base_url="http://192.168.0.5:8091") as fone:
+        yield pc, fone
+
+
+def test_celular_so_entra_pareado(rede):
+    pc, fone = rede
+    assert fone.get("/api/ola").json()["app"] == "tour360"
+    for rota in ("/", "/api/espacos", "/api/acesso", "/arquivos/aaaaaaaaaa/modelo.glb"):
+        assert fone.get(rota).status_code == 401, rota
+    codigo = pc.get("/api/acesso").json()["codigo"]
+    chave = fone.post("/api/parear", json={"codigo": codigo, "aparelho": "Galaxy"}).json()["chave"]
+    c = {"authorization": f"Bearer {chave}"}
+    assert fone.get("/api/espacos", headers=c).status_code == 200
+    assert fone.get("/", headers={"cookie": f"tour360={chave}"}).status_code == 200
+    assert fone.get("/api/acesso", headers=c).status_code == 401  # celular não vê o código de outro celular
+    assert fone.post("/api/parear", json={"codigo": codigo}).status_code == 403  # código vale uma vez
+    assert pc.get("/api/acesso").json()["aparelhos"] == ["Galaxy"]
+    assert chave not in (pc.app.state.acervo.raiz / "aparelhos.json").read_text()
+    pc.delete("/api/acesso")
+    assert fone.get("/api/espacos", headers=c).status_code == 401
+
+
+def test_adivinhar_codigo_trava(rede):
+    pc, fone = rede
+    codigo = pc.get("/api/acesso").json()["codigo"]
+    errado = f"{(int(codigo) + 1) % 10**6:06d}"
+    for _ in range(limites.TENTATIVAS_CODIGO):
+        assert fone.post("/api/parear", json={"codigo": errado}).status_code == 403
+    novo_codigo = pc.get("/api/acesso").json()["codigo"]
+    assert fone.post("/api/parear", json={"codigo": novo_codigo}).status_code == 403  # travado por um tempo
+
+
+def test_cabecalho_host_nao_engana(rede):
+    _, fone = rede
+    assert fone.get("/api/espacos", headers={"host": "localhost:8090"}).status_code == 401
+
+
+def test_insp_orienta(cli):
+    r = cli.post(f"/api/espacos/{novo(cli)}/capturas", files={"arquivos": ("IMG.insp", b"x")})
+    assert r.status_code == 415 and "costura" in r.json()["detail"]
+
+
+def test_panorama_gigante_e_reduzido(tmp_path):
+    from PIL import Image
+
+    from app.motor import largura, reduzir_panorama
+    g, p = tmp_path / "g.jpg", tmp_path / "p.jpg"
+    Image.new("RGB", (8000, 4000), "gray").save(g); Image.new("RGB", (400, 200)).save(p)
+    (tmp_path / "q").mkdir()
+    menor = reduzir_panorama(g, tmp_path / "q")
+    assert menor.parent.name == "q" and largura(menor) == limites.LARGURA_MAX_PANORAMA
+    assert reduzir_panorama(p, tmp_path / "q") == p
+
+
+# ---------- tripé ----------
+def _sala_com_piso(tmp_path, com_tripe):
+    """Panoramas de um piso pintado, a 1,5 m, com ou sem um disco preto preso à câmera."""
+    g = np.random.default_rng(3)
+    piso = cv2.resize(g.integers(40, 220, (60, 60, 3), np.uint8), (1200, 1200), interpolation=cv2.INTER_CUBIC)  # 6 x 6 m
+    h, w = 360, 720
+    lon = ((np.arange(w) + 0.5) / w - 0.5) * 2 * np.pi
+    lat = (((np.arange(h) + 0.5) / h - 0.5) * np.pi)[:, None]
+    d = np.stack(np.broadcast_arrays(np.cos(lat) * np.sin(lon), np.sin(lat), np.cos(lat) * np.cos(lon)), -1)  # y para baixo
+    (tmp_path / "capturas").mkdir()
+    pontos, limpas = [], []
+    for i, (x, z) in enumerate([(-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]):
+        t = 1.5 / np.maximum(d[..., 1], 1e-3)
+        u, v = (x + d[..., 0] * t + 3) * 200, (3 - (z - d[..., 2] * t)) * 200  # câmera olha para -Z do mundo
+        img = cv2.remap(piso, u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderValue=(200, 200, 200))
+        img[d[..., 1] < 0.05] = 200
+        limpas.append(img.copy())
+        if com_tripe:
+            img[h - 24:] = 15  # 12 graus
+            img[h - 36 : h - 24, ::120] = img[h - 36 : h - 24, 1::120] = img[h - 36 : h - 24, 2::120] = 15
+        cv2.imwrite(str(tmp_path / "capturas" / f"p{i}.png"), img)
+        pontos.append({"foto": f"capturas/p{i}.png", "pos": [x, 1.5, z], "matriz": [1, 0, 0, 0, -1, 0, 0, 0, -1]})
+    c = np.stack(np.meshgrid(np.linspace(-3, 3, 60), [0.0], np.linspace(-3, 3, 60)), -1).reshape(-1, 3)
+    return pontos, limpas, (np.tile([0.0, 1, 0], (len(c), 1)), np.ones(len(c)), c)
+
+
+def test_tripe_sai_e_o_piso_real_aparece(tmp_path):
+    from app import tripe
+    pontos, limpas, malha = _sala_com_piso(tmp_path, True)
+    r = tripe.limpar(tmp_path, pontos, [0, 0, 0, 1], malha)
+    assert 12 <= r["graus"] <= 24
+    meio = pontos[4]
+    assert meio["foto"] == "limpas/p4_png.jpg"
+    nova, antiga = tripe.ler(tmp_path / meio["foto"]), tripe.ler(tmp_path / "capturas/p4.png")
+    erro = lambda a: np.abs(a[-24:].astype(int) - limpas[4][-24:]).mean()
+    assert erro(nova) < 0.15 * erro(antiga)
+    assert np.abs(nova[:250].astype(int) - limpas[4][:250]).mean() < 2  # o resto da foto fica como estava
+
+
+def test_sem_tripe_nao_mexe(tmp_path):
+    from app import tripe
+    pontos, _, malha = _sala_com_piso(tmp_path, False)
+    assert tripe.limpar(tmp_path, pontos, [0, 0, 0, 1], malha) is None
+    assert pontos[0]["foto"] == "capturas/p0.png" and not (tmp_path / "limpas").exists()
