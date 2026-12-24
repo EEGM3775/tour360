@@ -7,6 +7,7 @@ Você envia fotos 360°, fotos comuns ou vídeo e recebe um espaço navegável n
 - **Maquete:** o ambiente inteiro visto de fora, com as paredes da frente abertas.
 - **Planta:** vista de cima, sem perspectiva.
 - **Medir:** distâncias e áreas, em metros depois de definir a escala.
+- **Espessura das paredes:** aparece na planta quando os dois lados da parede foram fotografados.
 - **Notas:** etiquetas presas a um lugar do ambiente.
 - **Importar:** abre modelos prontos em GLB, PLY (splat), SPZ, SPLAT, KSPLAT e SOG, de aplicativos como Scaniverse, Polycam ou RealityScan.
 
@@ -59,6 +60,9 @@ Se o celular não achar o computador, libere a porta **8091** no firewall do com
 ## Escala
 
 Fotos não dizem o tamanho real das coisas. Até você definir a escala, as medidas aparecem em "un.".
+Para medir a espessura de uma parede, fotografe os dois cômodos e também o vão da porta entre eles. Parede externa
+vista só por dentro aparece em cinza na planta, sem medida: nenhuma câmera enxerga o outro lado.
+
 Em **Medir**, marque algo que você conhece, como a largura de uma porta, e informe o valor em metros.
 GLB importado é tratado como metros, que é o padrão do formato; confira com uma medida conhecida.
 
