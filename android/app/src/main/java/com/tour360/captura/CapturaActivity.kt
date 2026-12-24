@@ -37,7 +37,8 @@ class CapturaActivity : Base() {
         disparo.textSize = 20f
         val tempo = por(botao(rotuloEspera()) {}, 8) as Button
         tempo.setOnClickListener { espera = when (espera) { 0 -> 5; 5 -> 10; else -> 0 }; tempo.text = rotuloEspera() }
-        por(texto("Ponha a câmera num tripé, sempre na mesma altura. Fotografe a cada 1 metro e também no vão de cada porta. Saia do cômodo antes do disparo para não aparecer.", 15f, FRACA), 16)
+        por(texto("Ponha a câmera num tripé, sempre na mesma altura, e fotografe a cada 1 metro. Assim um ponto mostra o piso que o tripé esconde no outro.", 15f, FRACA), 16)
+        por(texto("Fotografe também o vão de cada porta e os dois cômodos: é o que mede a espessura da parede. Saia do cômodo antes do disparo.", 15f, FRACA), 8)
         por(botao("Adicionar da galeria") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/jpeg").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 1)
         }, 16)
@@ -110,7 +111,7 @@ class CapturaActivity : Base() {
             val linha = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = fundo(Color.WHITE, 12, LINHA); val p = dp(10); setPadding(p, p, p, p) }
             por(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(miniatura(f)); contentDescription = "Panorama do ${nome(f)}" }, 0, linha, dp(130))
             por(botao("Apagar ${nome(f)}") {
-                AlertDialog.Builder(this).setMessage("Apagar o ${nome(f)} deste celular?").setNegativeButton("Manter", null).setPositiveButton("Apagar") { _, _ -> f.delete(); listar() }.show()
+                AlertDialog.Builder(this).setMessage("Apagar o ${nome(f)} deste celular?").setNegativeButton("Manter", null).setPositiveButton("Apagar") { _, _ -> a.apagar(f); listar() }.show()
             }, 8, linha)
             por(linha, 10, fotos)
         }

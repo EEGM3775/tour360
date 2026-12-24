@@ -35,6 +35,8 @@ Usa o controle aberto OSC, que a Insta360 documenta para X6, X5, X4, X4 Air, X3,
 
 1. Baixe o `app-debug.apk` em **Actions → aplicativo Android → tour360-apk** e abra no celular. O Android pede
    permissão para instalar de fora da loja.
+   Cada APK do GitHub sai com uma assinatura diferente: para trocar um pelo outro é preciso desinstalar antes, e isso
+   apaga as fotos que ainda não foram enviadas.
 2. Ative a câmera uma vez no aplicativo oficial da Insta360. Na X6, ligue a costura na câmera (*In-camera Stitching*).
 3. Conecte o celular ao Wi-Fi da câmera. Se o Android avisar que a rede não tem internet, escolha continuar conectado.
 4. No Tour360, dê um nome ao ambiente e toque em **Fotografar aqui** em cada ponto.

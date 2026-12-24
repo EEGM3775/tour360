@@ -20,6 +20,7 @@ class ComputadorTest {
         val pc = Computador(base, Computador(base, null, http).parear(System.getenv("TOUR360_CODIGO")!!, "Teste"), http)
         val id = pc.criar("Do celular"); val f = File.createTempFile("ponto_", ".jpg").apply { writeBytes(ByteArray(300_000) { it.toByte() }) }
         pc.enviar(id, f); assertEquals(1, pc.espaco(id).getInt("capturas"))
+        pc.apagar(id, f.name); pc.apagar(id, f.name); assertEquals(0, pc.espaco(id).getInt("capturas"))
         assertThrows(Computador.EspacoSumiu::class.java) { pc.espaco("zzzzzzzzzz") }
     }
     @Test fun ninguemNaRede() { assertNull(Computador.procurar("127.0.0.1", 9, http)) }

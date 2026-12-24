@@ -1,5 +1,6 @@
 package com.tour360.captura
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -63,7 +64,7 @@ class EnvioActivity : Base() {
         val falta = a.fotos.count { it.name !in a.enviadas }
         pagina("${a.fotos.size} ponto(s) fotografado(s)")
         if (a.fotos.size < 5) { por(caixaAviso("Fotografe pelo menos 5 pontos antes de enviar."), 16); return }
-        por(texto(if (falta == 0) "Todas as fotos já estão no computador." else "$falta foto(s) para enviar. Deixe esta tela aberta até terminar."), 16)
+        por(texto(if (falta == 0) "Todas as fotos deste ambiente já foram enviadas." else "$falta foto(s) para enviar. Deixe esta tela aberta até terminar."), 16)
         for ((q, t) in listOf("normal" to "Enviar e processar", "rapida" to "Enviar em qualidade rápida, para testar")) por(botao(t, q == "normal") { enviar(q) })
     }
     private fun enviar(qualidade: String) {
@@ -71,6 +72,7 @@ class EnvioActivity : Base() {
         val conta = texto("", 15f, FRACA); por(conta, 4)
         trabalhar({
             val pc = computador(); val id = a.remoto ?: pc.criar(a.nome).also { a.remoto = it }
+            for (n in a.apagadas) { pc.apagar(id, n); a.esquecer(n) }
             val fotos = a.fotos.filter { it.name !in a.enviadas }
             fotos.forEachIndexed { i, f ->
                 naTela { barra.max = fotos.size; barra.progress = i; conta.text = "Foto ${i + 1} de ${fotos.size}" }
@@ -80,7 +82,6 @@ class EnvioActivity : Base() {
         }, { erro(it) { procurar() } }) { acompanhar(it) }
     }
     private fun acompanhar(e: org.json.JSONObject) {
-        val falta = a.fotos.any { it.name !in a.enviadas }
         when (e.optString("estado")) {
             "processando" -> {
                 pagina("O computador está montando o 3D")
@@ -92,7 +93,10 @@ class EnvioActivity : Base() {
             "pronto" -> {
                 pagina("Pronto")
                 por(botao("Abrir em 3D", true) { startActivity(Intent(this, TourActivity::class.java).putExtra("espaco", a.remoto)) }, 20)
-                if (falta) por(botao("Enviar as fotos novas e processar de novo") { enviar("normal") })
+                por(botao(if (a.mudou) "Enviar as mudanças e processar de novo" else "Processar de novo") {
+                    AlertDialog.Builder(this).setMessage("O tour será refeito. A escala e as notas dele serão apagadas.")
+                        .setNegativeButton("Manter como está", null).setPositiveButton("Processar de novo") { _, _ -> enviar("normal") }.show()
+                })
             }
             "erro" -> { pagina("O processamento parou"); por(caixaAviso(e.optString("mensagem")), 16); por(botao("Tentar de novo", true) { enviar("normal") }) }
             else -> revisar()

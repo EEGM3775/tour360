@@ -32,6 +32,8 @@ class MainActivity : Base() {
             if (n > 0) por(botao(if (a.remoto == null) "Enviar ao computador" else "Ver no computador", true) { abrir(EnvioActivity::class.java, a.id) }, 8, c)
             por(c, 12)
         }
+        por(texto("Versão ${versao()}", 13f, FRACA), 28)
     }
+    private fun versao() = packageManager.getPackageInfo(packageName, 0).versionName
     private fun abrir(t: Class<*>, id: String) = startActivity(Intent(this, t).putExtra("id", id))
 }

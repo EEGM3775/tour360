@@ -12,6 +12,8 @@ const $ = id => document.getElementById(id);
 const V = (...a) => new THREE.Vector3(...a);
 const id = new URLSearchParams(location.search).get('id');
 const FOV = 75;
+const noApp = navigator.userAgent.includes('Tour360App');          // aberto dentro do aplicativo Android
+const leve = noApp || matchMedia('(pointer: coarse)').matches; // celular tem pouca memória de vídeo
 
 let espaco, corpo, splat = null;          // corpo = malha ou splat
 let caixa, piso = 0, teto = 0, tamanho = 1, olho = 1; // no mundo, em unidades do modelo
@@ -65,7 +67,7 @@ function textura(p) {
   if (!cachePano.has(p)) {
     cachePano.set(p, (async () => {
       const r = await fetch(`/arquivos/${id}/${p.foto}`); if (!r.ok) throw new Error('foto ausente');
-      const max = Math.min(render.capabilities.maxTextureSize, 8192);
+      const max = Math.min(render.capabilities.maxTextureSize, leve ? 4096 : 8192);
       let img = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY' });
       if (img.width > max) img = await createImageBitmap(img, { resizeWidth: max, resizeHeight: Math.round(img.height * max / img.width) });
       const t = new THREE.Texture(img);
@@ -76,7 +78,7 @@ function textura(p) {
   }
   const pronta = cachePano.get(p); cachePano.delete(p); cachePano.set(p, pronta); // mais recente no fim
   for (const [k, v] of cachePano) {
-    if (cachePano.size <= 8) break;
+    if (cachePano.size <= (leve ? 5 : 8)) break;
     if (k === atual || k === p || k === voo?.para) continue;
     cachePano.delete(k); v.then(t => { t.dispose(); t.image.close?.(); }, () => {});
   }
@@ -462,9 +464,9 @@ function editarNota(n, nova) {
 function painelMais() {
   const nos = [el('h2', {}, 'Mais')];
   nos.push(el('button', { onclick: copiarLink }, 'Copiar link desta vista'));
-  nos.push(el('button', { onclick: () => { desenhar(); dom.toBlob(b => { const a = el('a', { href: URL.createObjectURL(b), download: `${espaco.nome}-${modo}.png` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }); } }, 'Salvar imagem desta vista'));
-  nos.push(el('a', { className: 'botao', href: `/arquivos/${id}/${espaco.modelo.arquivo}`, download: `${espaco.nome}${espaco.modelo.arquivo.replace('modelo', '')}` }, 'Baixar modelo 3D'));
-  nos.push(el('button', { onclick: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen() }, 'Tela cheia'));
+  if (!noApp) nos.push(el('button', { onclick: () => { desenhar(); dom.toBlob(b => { const a = el('a', { href: URL.createObjectURL(b), download: `${espaco.nome}-${modo}.png` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }); } }, 'Salvar imagem desta vista'));
+  if (!noApp) nos.push(el('a', { className: 'botao', href: `/arquivos/${id}/${espaco.modelo.arquivo}`, download: `${espaco.nome}${espaco.modelo.arquivo.replace('modelo', '')}` }, 'Baixar modelo 3D'));
+  if (!noApp) nos.push(el('button', { onclick: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen() }, 'Tela cheia'));
   if (atual?.foto && espaco.tipo === 'fotos') nos.push(el('a', { className: 'botao', href: `/arquivos/${id}/${atual.foto}`, target: '_blank' }, 'Ver a foto deste ponto'));
   nos.push(el('h3', {}, 'Modelo torto ou deitado?'), el('div', { className: 'linha' }, ...[['Tombar', [1, 0, 0], 90], ['Virar de lado', [0, 0, 1], 90], ['Girar', [0, 1, 0], 15]].map(([nome, eixo, g]) => el('button', { onclick: () => girar(eixo, g) }, nome))));
   mostrar(...nos);

@@ -12,9 +12,16 @@ class Ambiente(val pasta: File, private val j: JSONObject) {
     val criado: Long get() = j.getLong("criado")
     var remoto: String?
         get() = j.optString("remoto").ifEmpty { null }
-        set(v) { j.put("remoto", v ?: ""); if (v == null) j.put("enviadas", JSONArray()); salvar() }
+        set(v) { j.put("remoto", v ?: ""); if (v == null) { j.put("enviadas", JSONArray()); j.put("apagadas", JSONArray()) }; salvar() }
     val fotos: List<File> get() = pasta.listFiles { f -> f.name.endsWith(".jpg") }.orEmpty().sortedBy { it.name }
-    val enviadas: Set<String> get() = j.optJSONArray("enviadas")?.let { a -> (0 until a.length()).map(a::getString).toSet() }.orEmpty()
+    val enviadas: Set<String> get() = nomes("enviadas")
+    /** Apagadas aqui depois de enviadas: o computador ainda precisa tirá-las. */
+    val apagadas: Set<String> get() = nomes("apagadas")
+    val mudou: Boolean get() = apagadas.isNotEmpty() || fotos.any { it.name !in enviadas }
+    private fun nomes(chave: String) = j.optJSONArray(chave)?.let { a -> (0 until a.length()).map(a::getString).toSet() }.orEmpty()
+
+    fun apagar(f: File) { if (f.name in enviadas) { j.put("apagadas", JSONArray((apagadas + f.name).toList())); salvar() }; f.delete() }
+    fun esquecer(nome: String) { for (c in listOf("enviadas", "apagadas")) j.put(c, JSONArray((nomes(c) - nome).toList())); salvar() }
 
     fun marcarEnviada(f: File) { j.put("enviadas", JSONArray((enviadas + f.name).toList())); salvar() }
 

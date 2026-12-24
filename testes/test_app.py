@@ -228,6 +228,14 @@ def test_gps_sai_e_o_resto_da_foto_fica():
 
 
 # ---------- celular na rede ----------
+def test_apagar_uma_captura(cli):
+    id_ = novo(cli); fotos(cli, id_)
+    for nome in ("f2.jpg", "f2.jpg", "..%2Fespaco.json"):  # repetir não é erro, e nada fora da pasta é tocado
+        assert cli.delete(f"/api/espacos/{id_}/capturas/{nome}").status_code in (204, 404, 405)
+    assert cli.get(f"/api/espacos/{id_}").json()["capturas"] == 5
+    assert cli.delete("/api/espacos/zzzzzzzzzz/capturas/f1.jpg").status_code == 404
+
+
 @pytest.fixture
 def rede(tmp_path):
     """Mesmo aplicativo visto pelas duas portas."""

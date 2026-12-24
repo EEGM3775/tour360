@@ -25,6 +25,8 @@ class Computador(
     fun processar(id: String, qualidade: String): JSONObject =
         pedir("POST", "/api/espacos/$id/processar", JSONObject().put("tipo", "360").put("qualidade", qualidade))
 
+    fun apagar(id: String, foto: String) { pedir("DELETE", "/api/espacos/$id/capturas/$foto", null) }
+
     fun enviar(id: String, foto: File) {
         val marca = "----tour360${System.nanoTime()}"
         val ini = "--$marca\r\nContent-Disposition: form-data; name=\"arquivos\"; filename=\"${foto.name}\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray()

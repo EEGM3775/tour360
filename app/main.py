@@ -192,6 +192,11 @@ def criar_app(dados: Path | None = None, motor_url: str | None = None, intervalo
             guardar(a, pasta / nome_seguro(a.filename))
         return resumo(acervo.ler(id_))
 
+    @app.delete("/api/espacos/{id_}/capturas/{nome}", status_code=204)
+    def apagar_captura(id_: str, nome: str):
+        livre(id_)
+        (acervo.pasta(id_) / "capturas" / nome_seguro(nome)).unlink(missing_ok=True)
+
     @app.delete("/api/espacos/{id_}/capturas")
     def limpar(id_: str):
         livre(id_)

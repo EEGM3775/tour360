@@ -35,7 +35,7 @@ class TelasTest {
     @Test fun inicioListaAmbientes() {
         val a = Ambiente.criar(raiz, "Apartamento 302"); repeat(6) { panorama(a.proximaFoto()) }
         val t = ver(abrir(MainActivity::class.java), "inicio")
-        assertTrue("Apartamento 302" in t); assertTrue("6 pontos fotografados" in t); assertTrue("Enviar ao computador" in t)
+        assertTrue("Apartamento 302" in t); assertTrue("6 pontos fotografados" in t); assertTrue("Enviar ao computador" in t); assertTrue(t.any { it.startsWith("Versão 0.") })
     }
     @Test fun capturaComPoucasFotos() {
         val a = Ambiente.criar(raiz, "Sala"); repeat(2) { panorama(a.proximaFoto()) }
@@ -51,5 +51,12 @@ class TelasTest {
     @Test fun guardaOQueJaFoiEnviado() {
         val a = Ambiente.criar(raiz, "Sala"); val f = a.proximaFoto(); panorama(f); a.remoto = "abc"; a.marcarEnviada(f)
         assertEquals(setOf(f.name), Ambiente.abrir(raiz, a.id)!!.enviadas); a.remoto = null; assertTrue(Ambiente.abrir(raiz, a.id)!!.enviadas.isEmpty())
+    }
+    @Test fun lembraDeApagarNoComputador() {
+        val a = Ambiente.criar(raiz, "Sala"); val (f, g) = List(2) { a.proximaFoto().also(::panorama) }
+        a.remoto = "abc"; a.marcarEnviada(f); assertTrue(a.mudou); a.marcarEnviada(g); assertFalse(a.mudou)
+        a.apagar(f); val b = Ambiente.abrir(raiz, a.id)!!
+        assertEquals(setOf(f.name), b.apagadas); assertTrue(b.mudou); assertEquals(1, b.fotos.size)
+        b.esquecer(f.name); assertFalse(b.mudou); assertEquals(setOf(g.name), b.enviadas)
     }
 }
