@@ -1,0 +1,23 @@
+"""Todos os tetos e padrões do aplicativo ficam aqui."""
+
+MB = 1024 * 1024
+TAMANHO_MAX_ARQUIVO = 8 * 1024 * MB  # vídeo 360 longo
+MIN_IMAGENS = 5
+MAX_QUADROS_VIDEO = 200
+QUADROS_POR_SEGUNDO = 2.0
+LARGURA_MAX_QUADRO = 3840
+INTERVALO_CONSULTA_S = 3.0
+TENTATIVAS_MOTOR = 40  # consultas seguidas sem resposta antes de desistir
+LINHAS_REGISTRO = 400
+MAX_NOTAS = 1000
+
+FOTOS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
+MALHAS = {".glb"}
+SPLATS = {".ply", ".spz", ".splat", ".ksplat", ".sog"}
+
+QUALIDADES = {
+    "rapida": {"pc-quality": "low", "feature-quality": "medium", "mesh-size": 150000},
+    "normal": {"pc-quality": "medium", "feature-quality": "high", "mesh-size": 300000},
+    "alta": {"pc-quality": "high", "feature-quality": "ultra", "mesh-size": 600000},
+}

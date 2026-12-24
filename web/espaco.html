@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tour360</title><link rel="icon" href="icone.svg"><link rel="stylesheet" href="estilo.css">
+<script type="importmap">{"imports":{
+ "three":"/libs/three/build/three.module.js","three/addons/":"/libs/three/examples/jsm/",
+ "@sparkjsdev/spark":"/libs/spark/spark.module.min.js","three-mesh-bvh":"/libs/bvh/index.module.js"}}</script>
+<script type="module" src="visualizador.js"></script>
+</head>
+<body class="visor">
+<div id="tela"></div><div id="rotulos"></div>
+<header class="topo"><a href="/" class="chip" aria-label="Voltar aos espaços">←</a><h1 id="nome"></h1></header>
+<div id="carregando" role="status"><span class="giro"></span><p id="etapa">Carregando o modelo</p></div>
+
+<section id="painel" class="painel" hidden aria-live="polite"></section>
+
+<div id="corte" class="corte" hidden><label for="altura">Altura do corte</label><input id="altura" type="range" min="0.05" max="1" step="0.01" value="1"></div>
+<nav class="barra" id="barra" hidden>
+  <div class="grupo" role="group" aria-label="Modo de visão">
+    <button data-modo="dentro">Dentro</button><button data-modo="casa">Maquete</button><button data-modo="planta">Planta</button>
+  </div>
+  <div class="grupo" role="group" aria-label="Ferramentas">
+    <button data-painel="medir">Medir</button><button data-painel="area">Área</button><button data-painel="notas">Notas</button><button data-painel="mais">Mais</button>
+  </div>
+</nav>
+<p id="aviso" role="status" hidden></p>
+</body></html>

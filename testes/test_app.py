@@ -1,0 +1,221 @@
+import io
+import json
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from app import limites
+from app.acervo import nome_seguro
+from app.geometria import alinhar, direcao_cima, matriz, quaternion_entre
+from app.imagem import sem_gps
+from app.main import criar_app
+from app.motor import extrair_quadros, opcoes
+
+
+def girar(q, v):
+    q, v = np.array(q), np.array(v, float)
+    return v + 2 * np.cross(q[:3], np.cross(q[:3], v) + q[3] * v)
+
+
+class MotorFalso(BaseHTTPRequestHandler):
+    """Imita as rotas do NodeODM que o aplicativo usa."""
+
+    def log_message(self, *a): ...
+
+    def _json(self, d):
+        b = json.dumps(d).encode()
+        self.send_response(200); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_POST(self):
+        corpo = self.rfile.read(int(self.headers.get("content-length", 0)))
+        self.server.chamadas.append((self.path, corpo))
+        if self.path.endswith("init") and not self.headers["content-type"].startswith("multipart/"):
+            corpo = b""  # o NodeODM real descarta em silêncio o que não vier em multipart
+        if self.path.endswith("init"):
+            self.server.opcoes = corpo
+        self._json({"uuid": "t1"} if self.path.endswith("init") else {"success": True})
+
+    def do_GET(self):
+        if self.path == "/info":
+            return self._json({"engineVersion": "3.6.2"})
+        if self.path.endswith("/info"):
+            return self._json({"status": {"code": self.server.codigo}, "progress": 50})
+        if "/output" in self.path:
+            return self._json(["linha 1", "linha 2"])
+        b = self.server.zip
+        self.send_response(200); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+
+@pytest.fixture
+def motor():
+    s = ThreadingHTTPServer(("127.0.0.1", 0), MotorFalso)
+    shots = {f"f{i}.jpg": {"rotation": [np.pi / 2, 0, 0], "translation": [-float(i), 0, 0]} for i in range(6)}
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("odm_texturing/odm_textured_model_geo.glb", b"glb")
+        z.writestr("odm_texturing/odm_textured_model_geo.obj", "v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1/1 3/1 2/1\n")
+        z.writestr("opensfm/reconstruction.json", json.dumps([{"shots": {}}, {"shots": shots}]))
+    s.chamadas, s.codigo, s.zip = [], 40, b.getvalue()
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s
+    s.shutdown()
+
+
+@pytest.fixture
+def cli(tmp_path, motor):
+    app = criar_app(tmp_path / "dados", f"http://127.0.0.1:{motor.server_port}", 0.02)
+    with TestClient(app) as c:
+        yield c
+
+
+def novo(c):
+    return c.post("/api/espacos", json={"nome": "Sala"}).json()["id"]
+
+
+def fotos(c, id_, n=6):
+    return c.post(f"/api/espacos/{id_}/capturas", files=[("arquivos", (f"f{i}.jpg", b"x", "image/jpeg")) for i in range(n)])
+
+
+def esperar(c, id_, *estados):
+    for _ in range(200):
+        e = c.get(f"/api/espacos/{id_}").json()
+        if e["estado"] in estados:
+            return e
+        time.sleep(0.02)
+    pytest.fail(f"parou em {e}")
+
+
+def test_fluxo_completo(cli, motor):
+    id_ = novo(cli)
+    assert fotos(cli, id_).json()["capturas"] == 6
+    assert cli.post(f"/api/espacos/{id_}/processar", json={"tipo": "360"}).status_code == 202
+    e = esperar(cli, id_, "pronto", "erro")
+    assert e["estado"] == "pronto", e["mensagem"]
+    assert len(e["pontos"]) == 6 and e["pontos"][3]["foto"] == "capturas/f3.jpg"  # usou a maior reconstrução
+    assert np.allclose(e["pontos"][3]["pos"], [3, 0, 0])
+    assert e["escala"] is None  # nunca inventa escala
+    assert cli.get(f"/arquivos/{id_}/modelo.glb").content == b"glb"
+    assert b"equirectangular" in motor.opcoes and b"reconstruction.json" in motor.opcoes
+
+
+def test_motor_falha_vira_mensagem_e_registro(cli, motor):
+    motor.codigo = 30
+    id_ = novo(cli); fotos(cli, id_)
+    cli.post(f"/api/espacos/{id_}/processar", json={"tipo": "fotos"})
+    e = esperar(cli, id_, "erro")
+    assert "sobreposição" in e["mensagem"]
+    assert "linha 2" in cli.get(f"/api/espacos/{id_}/registro").text
+
+
+def test_cancelar_remove_do_motor(cli, motor):
+    motor.codigo = 20
+    id_ = novo(cli); fotos(cli, id_)
+    cli.post(f"/api/espacos/{id_}/processar", json={"tipo": "fotos"})
+    for _ in range(200):
+        if cli.get(f"/api/espacos/{id_}").json()["tarefa"]:
+            break
+        time.sleep(0.02)
+    assert fotos(cli, id_).status_code == 409
+    assert cli.post(f"/api/espacos/{id_}/cancelar").json()["mensagem"] == "Cancelado."
+    assert any(p == "/task/remove" for p, _ in motor.chamadas)
+    time.sleep(0.1)
+    assert cli.get(f"/api/espacos/{id_}").json()["estado"] == "erro"
+
+
+def test_poucas_imagens(cli):
+    id_ = novo(cli); fotos(cli, id_, 2)
+    cli.post(f"/api/espacos/{id_}/processar", json={"tipo": "fotos"})
+    assert "pelo menos" in esperar(cli, id_, "erro")["mensagem"]
+
+
+def test_importar_notas_e_escala(cli):
+    id_ = novo(cli)
+    e = cli.post(f"/api/espacos/{id_}/modelo", files={"arquivo": ("casa.glb", b"glb")}).json()
+    assert e["estado"] == "pronto" and e["escala"] == 1.0
+    nota = {"id": "a", "titulo": "Quadro de luz", "pos": [1, 2, 3]}
+    assert cli.patch(f"/api/espacos/{id_}", json={"escala": 0.5, "notas": [nota]}).json()["notas"][0]["titulo"] == "Quadro de luz"
+    for ruim in ({"escala": 0}, {"notas": [{**nota, "cor": "red;x"}]}, {"rotacao": [0, 0, 0, 0]}, {"notas": None}):
+        assert cli.patch(f"/api/espacos/{id_}", json=ruim).status_code == 422
+    splat = cli.post(f"/api/espacos/{id_}/modelo", files={"arquivo": ("casa.spz", b"s")}).json()
+    assert splat["modelo"]["formato"] == "splat" and splat["escala"] is None
+
+
+def test_formatos_e_caminhos(cli, tmp_path):
+    id_ = novo(cli)
+    assert cli.post(f"/api/espacos/{id_}/capturas", files={"arquivos": ("x.exe", b"x")}).status_code == 415
+    assert cli.post(f"/api/espacos/{id_}/capturas", files={"arquivos": ("../../fora.jpg", b"x")}).status_code == 200
+    assert (tmp_path / "dados" / id_ / "capturas" / "fora.jpg").is_file()
+    (tmp_path / "segredo").write_text("x")
+    assert cli.get(f"/arquivos/{id_}/%2e%2e/%2e%2e/segredo").status_code == 404
+    assert cli.get("/api/espacos/zzzzzzzzzz").status_code == 404
+
+
+def test_outra_origem_nao_altera(cli):
+    assert cli.post("/api/espacos", json={"nome": "x"}, headers={"origin": "http://mal.example"}).status_code == 403
+    assert cli.post("/api/espacos", json={"nome": "x"}, headers={"origin": "http://testserver"}).status_code == 201
+
+
+def test_apagar(cli, tmp_path):
+    id_ = novo(cli)
+    assert cli.delete(f"/api/espacos/{id_}").status_code == 204
+    assert not (tmp_path / "dados" / id_).exists()
+
+
+def test_vertical_com_celular_apontando_para_todo_lado():
+    rng, certo = np.random.default_rng(1), np.array([0.2, -0.3, 0.9]); certo /= np.linalg.norm(certo)
+    base = np.linalg.svd(certo[None])[2][1:]
+    rs = []
+    for _ in range(40):
+        a, inclina = rng.uniform(0, 2 * np.pi), rng.uniform(-0.9, 0.2)
+        h = np.cos(a) * base[0] + np.sin(a) * base[1]
+        z = np.cos(inclina) * h + np.sin(inclina) * certo
+        x = np.cross(z, certo); x /= np.linalg.norm(x)
+        rs.append(np.array([x, np.cross(z, x), z]))
+    assert direcao_cima(rs, "fotos") @ certo > 0.9999
+
+
+def test_rotacoes():
+    for a in ([0, 0, 1], [0, -1, 0], [0.3, 0.2, -0.8]):
+        assert np.allclose(girar(quaternion_entre(a, [0, 1, 0]), np.array(a) / np.linalg.norm(a)), [0, 1, 0])
+    assert np.allclose(matriz([0, 0, np.pi / 2]) @ [1, 0, 0], [0, 1, 0])
+
+
+def test_nome_seguro_e_opcoes():
+    assert nome_seguro("C:\\x\\..\\minha foto ç.jpg") == "minha_foto_.jpg"
+    assert {o["name"]: o["value"] for o in opcoes("360", "rapida")}["feature-quality"] == "ultra"
+
+
+def test_quadros_de_video(tmp_path):
+    import shutil, subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("sem ffmpeg")
+    v = tmp_path / "a.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10:duration=4", str(v)], check=True)
+    (tmp_path / "q").mkdir()
+    assert abs(extrair_quadros(v, tmp_path / "q") - 4 * limites.QUADROS_POR_SEGUNDO) <= 1
+
+
+def test_alinha_piso_e_paredes():
+    c, s = np.cos(0.4), np.sin(0.4)
+    torto = matriz([0.08, 0, 0.05])  # câmeras erraram a vertical em alguns graus
+    real = np.array([[0, 1, 0], [0, -1, 0], [c, 0, s], [-c, 0, -s], [-s, 0, c], [s, 0, -c]])
+    q = alinhar(real @ torto.T, np.array([5, 5, 3, 3, 3, 3.0]), [0, 1, 0])
+    n = np.array([girar(q, v) for v in real @ torto.T])
+    assert np.allclose(n[0], [0, 1, 0], atol=1e-6)
+    assert np.allclose(np.sort(np.abs(n), axis=1)[:, :2], 0, atol=1e-6)  # tudo paralelo aos eixos
+
+
+def test_gps_sai_e_o_resto_da_foto_fica():
+    from PIL import Image
+    ex = Image.Exif(); ex[0x0110] = "Celular"; ex[0x0112] = 6; ex.get_ifd(0x8825)[2] = (23.0, 30.0, 0.0)
+    b = io.BytesIO(); Image.new("RGB", (32, 24), "red").save(b, "JPEG", exif=ex)
+    antes, depois = (Image.open(io.BytesIO(x)) for x in (b.getvalue(), sem_gps(b.getvalue())))
+    assert dict(antes.getexif().get_ifd(0x8825)) and not dict(depois.getexif().get_ifd(0x8825))
+    assert depois.getexif()[0x0110] == "Celular" and depois.getexif()[0x0112] == 6
+    assert antes.tobytes() == depois.tobytes()
+    assert sem_gps(b"x") == b"x"

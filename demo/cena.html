@@ -1,0 +1,66 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0">
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js"}}</script>
+<script type="module">
+// Apartamento sintético de medidas conhecidas (metros): 8 x 5 x 2,7, dois cômodos e uma porta de 1 m.
+import * as THREE from 'three';
+let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+function textura(base, w, h, tipo) {
+  const px = 220, c = document.createElement('canvas');
+  c.width = Math.max(64, w * px); c.height = Math.max(64, h * px);
+  const g = c.getContext('2d'); g.fillStyle = base; g.fillRect(0, 0, c.width, c.height);
+  if (tipo === 'piso') for (let y = 0; y < c.height; y += 33) for (let x = -rnd() * 200; x < c.width; x += 190) {
+    g.fillStyle = `hsl(${24 + rnd() * 12},${35 + rnd() * 20}%,${28 + rnd() * 25}%)`; g.fillRect(x, y, 187, 31);
+  }
+  const n = c.width * c.height / 900;
+  for (let i = 0; i < n; i++) { // granulado: dá pontos para a fotogrametria casar
+    g.fillStyle = `hsla(${rnd() * 360},${rnd() * 45}%,${rnd() * 90}%,${.15 + rnd() * .4})`;
+    const r = 1 + rnd() * 7; g.fillRect(rnd() * c.width, rnd() * c.height, r, r * (.5 + rnd()));
+  }
+  if (tipo === 'parede') for (let i = 0; i < w * 1.2; i++) {
+    const x = rnd() * c.width * .85, y = c.height * (.2 + rnd() * .3), a = 60 + rnd() * 130, b = 60 + rnd() * 90;
+    g.fillStyle = '#2a211b'; g.fillRect(x - 6, y - 6, a + 12, b + 12);
+    for (let k = 0; k < 40; k++) { g.fillStyle = `hsl(${rnd() * 360},65%,${25 + rnd() * 50}%)`; g.fillRect(x + rnd() * a * .8, y + rnd() * b * .8, a * .2, b * .2); }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+const cena = new THREE.Scene();
+function caixa(x, y, z, w, h, d, cor, tipo) { // canto mínimo + tamanho
+  const f = (a, b) => new THREE.MeshBasicMaterial({ map: textura(cor, a, b, tipo) });
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [f(d, h), f(d, h), f(w, d), f(w, d), f(w, h), f(w, h)]);
+  m.position.set(x + w / 2, y + h / 2, z + d / 2); cena.add(m);
+}
+const e = .12;
+caixa(0, -e, 0, 8, e, 5, '#8a6242', 'piso'); caixa(0, 2.7, 0, 8, e, 5, '#e8e6e0');
+caixa(-e, 0, 0, e, 2.7, 5, '#c9d3c2', 'parede'); caixa(8, 0, 0, e, 2.7, 5, '#c4cfdc', 'parede');
+caixa(0, 0, -e, 8, 2.7, e, '#dccfb8', 'parede'); caixa(0, 0, 5, 8, 2.7, e, '#d9c3bb', 'parede');
+caixa(5, 0, 0, e, 2.7, 2, '#cfc7da', 'parede'); caixa(5, 0, 3, e, 2.7, 2, '#cfc7da', 'parede'); caixa(5, 2.1, 2, e, .6, 1, '#cfc7da');
+caixa(.3, 0, .2, 2.2, .45, .9, '#7d3b3b'); caixa(.3, .45, .2, 2.2, .45, .2, '#8d4545');   // sofá
+caixa(1.6, 0, 2.6, 1.2, .75, .8, '#6b4a2c'); caixa(3.9, 0, 4.4, .9, 1.9, .5, '#4c5d6b'); // mesa, estante
+caixa(5.9, 0, .1, 1.6, .5, 2, '#46618a'); caixa(6.9, 0, 4.3, 1, 1.1, .6, '#7a6b3a');     // cama, cômoda
+
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+document.body.append(r.domElement);
+const blob = async () => (await (await fetch(r.domElement.toDataURL('image/jpeg', .92))).arrayBuffer());
+const b64 = b => { let o = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 8192) o += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(o); };
+const alvo = new THREE.WebGLCubeRenderTarget(1024, { generateMipmaps: false }); const cubo = new THREE.CubeCamera(.02, 40, alvo);
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: { t: { value: alvo.texture }, g: { value: 0 } },
+  vertexShader: 'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  // olhando para -Z no centro da imagem; x cresce para a direita (não espelhado)
+  fragmentShader: `uniform samplerCube t;uniform float g;varying vec2 v;void main(){
+    float lon=(v.x-.5)*6.2831853+g,lat=(v.y-.5)*3.14159265;
+    vec3 d=vec3(sin(lon)*cos(lat),sin(lat),-cos(lon)*cos(lat));
+    gl_FragColor=textureCube(t,d);
+    #include <colorspace_fragment>
+  }` }));
+const q = new THREE.Scene(); q.add(quad); const orto = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+window.pano = async (x, y, z, giro) => {
+  cubo.position.set(x, y, z); cubo.update(r, cena); r.setSize(2560, 1280, false);
+  quad.material.uniforms.g.value = giro; r.render(q, orto); return b64(await blob());
+};
+const cam = new THREE.PerspectiveCamera(65, 4 / 3, .02, 40);
+window.foto = async (x, y, z, yaw, pitch) => {
+  r.setSize(1600, 1200, false); cam.position.set(x, y, z); cam.rotation.set(pitch, yaw, 0, 'YXZ'); r.render(cena, cam); return b64(await blob());
+};
+window.pronto = true;
+</script>

@@ -1,0 +1,17 @@
+name: tour360
+services:
+  app:
+    build: .
+    # só este computador acessa; o aplicativo não tem login
+    ports: ["127.0.0.1:8090:8090"]
+    volumes: ["./dados:/dados"]
+    depends_on: [motor]
+    restart: unless-stopped
+  motor:
+    # NodeODM: SfM, nuvem densa, malha e textura. Só a rede interna enxerga.
+    # Com placa NVIDIA: use docker-compose.gpu.yml junto.
+    image: opendronemap/nodeodm:latest
+    volumes: ["motor:/var/www/data"]
+    restart: unless-stopped
+volumes:
+  motor:

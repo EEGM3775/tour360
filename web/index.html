@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tour360</title>
+<link rel="icon" href="icone.svg"><link rel="stylesheet" href="estilo.css"><script type="module" src="lista.js"></script></head>
+<body>
+<header class="cabeca"><div><h1><img src="icone.svg" alt="" width="30" height="30"> Tour360</h1><p>Ambientes em 3D a partir de fotos, processados neste computador.</p></div><p id="motor" class="selo"></p></header>
+<main>
+  <form id="novo" class="novo"><label for="nome">Novo espaço</label><input id="nome" required maxlength="120" placeholder="ex.: Apartamento 302"><button class="cheio">Criar</button></form>
+  <div id="espacos" class="espacos"></div>
+</main>
+<p id="aviso" role="status" hidden></p>
+</body></html>

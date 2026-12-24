@@ -1,0 +1,7 @@
+node_modules
+dados
+.git
+.venv
+demo
+testes
+**/__pycache__
