@@ -3,7 +3,11 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tour360</title>
 <link rel="icon" href="icone.svg"><link rel="stylesheet" href="estilo.css"><script type="module" src="lista.js"></script></head>
 <body>
-<header class="cabeca"><div><h1><img src="icone.svg" alt="" width="30" height="30"> Tour360</h1><p>Ambientes em 3D a partir de fotos, processados neste computador.</p></div><p id="motor" class="selo"></p></header>
+<header class="cabeca"><div><h1><img src="icone.svg" alt="" width="30" height="30"> Tour360</h1><p>Ambientes em 3D a partir de fotos, processados neste computador.</p></div><div class="lado"><p id="motor" class="selo"></p><button id="conectar">Conectar celular</button></div></header>
+<dialog id="celular" aria-labelledby="ct"><form method="dialog"><h2 id="ct">Conectar celular</h2>
+<ol><li>Deixe o celular no mesmo Wi-Fi deste computador.</li><li>No aplicativo Tour360, toque em <b>Enviar ao computador</b>.</li><li>Digite este código:</li></ol>
+<p id="codigo" class="codigo" aria-live="polite"></p><p id="validade"></p><p id="aparelhos"></p>
+<div class="acoes"><button type="button" id="esquecer">Desconectar todos</button><button class="cheio">Fechar</button></div></form></dialog>
 <main>
   <form id="novo" class="novo"><label for="nome">Novo espaço</label><input id="nome" required maxlength="120" placeholder="ex.: Apartamento 302"><button class="cheio">Criar</button></form>
   <div id="espacos" class="espacos"></div>

@@ -53,4 +53,19 @@ async function verMotor() {
   try { const m = await api('/api/motor'); s.textContent = m.ligado ? `Motor 3D ligado (ODM ${m.versao ?? ''})` : 'Motor 3D desligado'; s.className = `selo ${m.ligado ? 'pronto' : 'erro'}`; } catch { s.textContent = 'Sem conexão'; s.className = 'selo erro'; }
 }
 document.getElementById('novo').onsubmit = e => { e.preventDefault(); const n = document.getElementById('nome'); tentar(async () => { await api('/api/espacos', 'POST', { nome: n.value }); n.value = ''; }); };
+// ---------- celular ----------
+const janela = document.getElementById('celular'), botaoCelular = document.getElementById('conectar'); let relogioCodigo;
+async function verCodigo() {
+  try {
+    const a = await api('/api/acesso');
+    document.getElementById('codigo').textContent = a.rede ? `${a.codigo.slice(0, 3)} ${a.codigo.slice(3)}` : '—';
+    document.getElementById('validade').textContent = a.rede ? `Vale por mais ${Math.max(1, Math.ceil(a.segundos / 60))} min e serve para um celular.` : 'O acesso pela rede está desligado. Inicie com: python -m app';
+    document.getElementById('aparelhos').textContent = a.aparelhos.length ? `Conectados: ${a.aparelhos.join(', ')}` : 'Nenhum celular conectado ainda.';
+    document.getElementById('esquecer').hidden = !a.aparelhos.length;
+  } catch (e) { avisar(e.message); }
+}
+botaoCelular.onclick = () => { verCodigo(); janela.showModal(); relogioCodigo = setInterval(verCodigo, 3000); };
+janela.onclose = () => clearInterval(relogioCodigo);
+document.getElementById('esquecer').onclick = async () => { if (confirm('Desconectar todos os celulares? Eles vão precisar de um código novo.')) { try { await api('/api/acesso', 'DELETE'); } catch (e) { avisar(e.message); } verCodigo(); } };
+if (!['localhost', '127.0.0.1'].includes(location.hostname)) botaoCelular.hidden = true; // o próprio celular não pareia outro
 atualizar(true); verMotor(); setInterval(atualizar, 3000); setInterval(verMotor, 15000);

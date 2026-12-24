@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from . import limites
 from .acervo import Acervo, NaoEncontrado, nome_seguro
+from .acesso import COOKIE, Acesso
 from .motor import Motor
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -49,10 +50,18 @@ class Pedido(BaseModel):
     qualidade: Literal["rapida", "normal", "alta"] = "normal"
 
 
-def criar_app(dados: Path | None = None, motor_url: str | None = None, intervalo: float | None = None) -> FastAPI:
+class Pareamento(BaseModel):
+    codigo: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+    aparelho: Texto = "Celular"
+
+
+def criar_app(dados: Path | None = None, motor_url: str | None = None, intervalo: float | None = None,
+              porta_rede: int | None = None) -> FastAPI:
     acervo = Acervo(dados or Path(os.environ.get("TOUR360_DADOS", RAIZ / "dados")))
     motor = Motor(acervo, motor_url or os.environ.get("TOUR360_MOTOR", "http://localhost:3000"),
                   intervalo or limites.INTERVALO_CONSULTA_S)
+
+    acesso = Acesso(acervo.raiz / "aparelhos.json")
 
     @asynccontextmanager
     async def vida(_app):
@@ -61,6 +70,18 @@ def criar_app(dados: Path | None = None, motor_url: str | None = None, intervalo
 
     app = FastAPI(title="Tour360", lifespan=vida)
     app.state.acervo, app.state.motor = acervo, motor
+
+    def pela_rede(req: Request) -> bool:
+        # porta em que a conexão realmente chegou, não o que o cliente diz no cabeçalho Host
+        return porta_rede is not None and (req.scope.get("server") or (None, None))[1] == porta_rede
+
+    @app.middleware("http")
+    async def so_pareados(req: Request, seguir):
+        if pela_rede(req) and req.url.path not in ("/api/ola", "/api/parear"):
+            _, _, chave = req.headers.get("authorization", "").partition("Bearer ")
+            if req.url.path.startswith("/api/acesso") or not acesso.valido(chave or req.cookies.get(COOKIE)):
+                return JSONResponse({"detail": "Celular não pareado."}, 401)
+        return await seguir(req)
 
     @app.middleware("http")
     async def mesma_origem(req: Request, seguir):
@@ -83,6 +104,26 @@ def criar_app(dados: Path | None = None, motor_url: str | None = None, intervalo
     def resumo(e: dict) -> dict:
         capturas = [p for p in (acervo.pasta(e["id"]) / "capturas").iterdir() if not p.name.startswith(".")]
         return {**e, "capturas": len(capturas)}
+
+    @app.get("/api/ola")
+    def ola():
+        """O aplicativo do celular procura este endereço na rede para achar o computador."""
+        return {"app": "tour360", "versao": 1}
+
+    @app.post("/api/parear")
+    def parear(p: Pareamento):
+        chave = acesso.parear(p.codigo, p.aparelho)
+        if chave is None:
+            raise HTTPException(403, "Código errado ou vencido. Confira o código na tela do computador.")
+        return {"chave": chave}
+
+    @app.get("/api/acesso")
+    def ver_acesso():
+        return {**acesso.codigo(), "aparelhos": acesso.aparelhos(), "rede": porta_rede is not None}
+
+    @app.delete("/api/acesso", status_code=204)
+    def esquecer():
+        acesso.esquecer()
 
     @app.get("/api/motor")
     def estado_motor():
@@ -142,6 +183,9 @@ def criar_app(dados: Path | None = None, motor_url: str | None = None, intervalo
         pasta = acervo.pasta(id_) / "capturas"
         aceitos = limites.FOTOS | limites.VIDEOS
         for a in arquivos:
+            if Path(a.filename or "").suffix.lower() in (".insp", ".insv"):
+                raise HTTPException(415, "Este arquivo da Insta360 ainda não foi costurado. Ligue a costura na câmera "
+                                         "ou exporte como 360 (JPG ou MP4) no aplicativo da Insta360.")
             if Path(a.filename or "").suffix.lower() not in aceitos:
                 raise HTTPException(415, f"Formato não aceito: {a.filename}. Use JPG, PNG, TIFF, MP4 ou MOV.")
         for a in arquivos:

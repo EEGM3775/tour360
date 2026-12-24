@@ -219,3 +219,62 @@ def test_gps_sai_e_o_resto_da_foto_fica():
     assert depois.getexif()[0x0110] == "Celular" and depois.getexif()[0x0112] == 6
     assert antes.tobytes() == depois.tobytes()
     assert sem_gps(b"x") == b"x"
+
+
+# ---------- celular na rede ----------
+@pytest.fixture
+def rede(tmp_path):
+    """Mesmo aplicativo visto pelas duas portas."""
+    app = criar_app(tmp_path / "dados", "http://127.0.0.1:9", 0.02, porta_rede=8091)
+    with TestClient(app, base_url="http://localhost:8090") as pc, TestClient(app, base_url="http://192.168.0.5:8091") as fone:
+        yield pc, fone
+
+
+def test_celular_so_entra_pareado(rede):
+    pc, fone = rede
+    assert fone.get("/api/ola").json()["app"] == "tour360"
+    for rota in ("/", "/api/espacos", "/api/acesso", "/arquivos/aaaaaaaaaa/modelo.glb"):
+        assert fone.get(rota).status_code == 401, rota
+    codigo = pc.get("/api/acesso").json()["codigo"]
+    chave = fone.post("/api/parear", json={"codigo": codigo, "aparelho": "Galaxy"}).json()["chave"]
+    c = {"authorization": f"Bearer {chave}"}
+    assert fone.get("/api/espacos", headers=c).status_code == 200
+    assert fone.get("/", headers={"cookie": f"tour360={chave}"}).status_code == 200
+    assert fone.get("/api/acesso", headers=c).status_code == 401  # celular não vê o código de outro celular
+    assert fone.post("/api/parear", json={"codigo": codigo}).status_code == 403  # código vale uma vez
+    assert pc.get("/api/acesso").json()["aparelhos"] == ["Galaxy"]
+    assert chave not in (pc.app.state.acervo.raiz / "aparelhos.json").read_text()
+    pc.delete("/api/acesso")
+    assert fone.get("/api/espacos", headers=c).status_code == 401
+
+
+def test_adivinhar_codigo_trava(rede):
+    pc, fone = rede
+    codigo = pc.get("/api/acesso").json()["codigo"]
+    errado = f"{(int(codigo) + 1) % 10**6:06d}"
+    for _ in range(limites.TENTATIVAS_CODIGO):
+        assert fone.post("/api/parear", json={"codigo": errado}).status_code == 403
+    novo_codigo = pc.get("/api/acesso").json()["codigo"]
+    assert fone.post("/api/parear", json={"codigo": novo_codigo}).status_code == 403  # travado por um tempo
+
+
+def test_cabecalho_host_nao_engana(rede):
+    _, fone = rede
+    assert fone.get("/api/espacos", headers={"host": "localhost:8090"}).status_code == 401
+
+
+def test_insp_orienta(cli):
+    r = cli.post(f"/api/espacos/{novo(cli)}/capturas", files={"arquivos": ("IMG.insp", b"x")})
+    assert r.status_code == 415 and "costura" in r.json()["detail"]
+
+
+def test_panorama_gigante_e_reduzido(tmp_path):
+    from PIL import Image
+
+    from app.motor import largura, reduzir_panorama
+    g, p = tmp_path / "g.jpg", tmp_path / "p.jpg"
+    Image.new("RGB", (8000, 4000), "gray").save(g); Image.new("RGB", (400, 200)).save(p)
+    (tmp_path / "q").mkdir()
+    menor = reduzir_panorama(g, tmp_path / "q")
+    assert menor.parent.name == "q" and largura(menor) == limites.LARGURA_MAX_PANORAMA
+    assert reduzir_panorama(p, tmp_path / "q") == p

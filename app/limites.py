@@ -21,3 +21,11 @@ QUALIDADES = {
     "normal": {"pc-quality": "medium", "feature-quality": "high", "mesh-size": 300000},
     "alta": {"pc-quality": "high", "feature-quality": "ultra", "mesh-size": 600000},
 }
+
+# panorama maior que isto é reduzido antes do processamento (a X6 chega a 15520 px de largura)
+LARGURA_MAX_PANORAMA = 5888
+
+# celular na rede Wi-Fi
+VALIDADE_CODIGO_S = 600
+TENTATIVAS_CODIGO = 5
+BLOQUEIO_CODIGO_S = 60

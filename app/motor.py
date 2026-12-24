@@ -66,6 +66,28 @@ def extrair_quadros(video: Path, destino: Path) -> int:
     return n
 
 
+def largura(img: Path) -> int:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width",
+                        "-of", "csv=p=0", str(img)], capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip().strip(","))
+    except ValueError:
+        raise ErroMotor(f"Não consegui ler a imagem {img.name}.") from None
+
+
+def reduzir_panorama(img: Path, destino: Path) -> Path:
+    """Cópia menor para o motor e o visualizador; a original fica guardada em capturas/."""
+    if largura(img) <= limites.LARGURA_MAX_PANORAMA:
+        return img
+    menor = destino / f"{img.name.replace('.', '_')}.jpg"
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(img), "-vf",
+                        f"scale={limites.LARGURA_MAX_PANORAMA}:-2:flags=lanczos", "-q:v", "2", str(menor)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise ErroMotor(f"Não consegui reduzir a imagem {img.name}.")
+    return menor
+
+
 class Motor:
     def __init__(self, acervo: Acervo, url: str, intervalo: float = limites.INTERVALO_CONSULTA_S):
         self.acervo, self.url, self.intervalo = acervo, url.rstrip("/"), intervalo
@@ -158,6 +180,10 @@ class Motor:
         imagens = [p for d in (pasta, quadros) for p in sorted(d.iterdir()) if p.suffix.lower() in limites.FOTOS]
         if len(imagens) < limites.MIN_IMAGENS:
             raise ErroMotor(f"São necessárias pelo menos {limites.MIN_IMAGENS} imagens; há {len(imagens)}.")
+
+        if tipo == "360":
+            self.acervo.mudar(id_, mensagem="Ajustando o tamanho dos panoramas")
+            imagens = [reduzir_panorama(i, quadros) for i in imagens]
 
         with self._cliente() as c:
             # multipart obrigatório: em urlencoded o NodeODM ignora todas as opções sem avisar

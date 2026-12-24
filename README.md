@@ -26,6 +26,24 @@ Com placa NVIDIA e o NVIDIA Container Toolkit instalado:
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
 
+## Aplicativo Android com câmera Insta360
+
+O aplicativo dispara a câmera pelo Wi-Fi, copia cada panorama já costurado e manda tudo para o computador.
+Usa o controle aberto OSC, que a Insta360 documenta para X6, X5, X4, X4 Air, X3, X2, ONE X e ONE RS.
+
+1. Baixe o `app-debug.apk` em **Actions → aplicativo Android → tour360-apk** e abra no celular. O Android pede
+   permissão para instalar de fora da loja.
+2. Ative a câmera uma vez no aplicativo oficial da Insta360. Na X6, ligue a costura na câmera (*In-camera Stitching*).
+3. Conecte o celular ao Wi-Fi da câmera. Se o Android avisar que a rede não tem internet, escolha continuar conectado.
+4. No Tour360, dê um nome ao ambiente e toque em **Fotografar aqui** em cada ponto.
+5. Volte ao Wi-Fi de casa e toque em **Enviar ao computador**. Na primeira vez, no computador, clique em
+   **Conectar celular** e digite o código no aplicativo.
+
+Fotos feitas pelo aplicativo da Insta360 também servem: exporte em **360, JPG** e use **Adicionar da galeria**.
+Panoramas maiores que 5888 px são reduzidos no computador; a resolução de 18 MP da X6 já é suficiente e copia mais rápido.
+
+Se o celular não achar o computador, libere a porta **8091** no firewall do computador para redes privadas.
+
 ## Como capturar bem
 
 | | Câmera 360° | Celular ou câmera comum |
@@ -59,6 +77,7 @@ para drones e erra a vertical dentro de casa), a navegação e as ferramentas.
 
 ```
 app/      API (FastAPI), fila do motor, geometria, tetos em limites.py
+android/  aplicativo de captura (Kotlin, sem bibliotecas)
 web/      páginas e visualizador, sem etapa de compilação
 demo/     gera capturas de um apartamento sintético de medidas conhecidas
 testes/   pytest, com um NodeODM falso
@@ -69,7 +88,7 @@ testes/   pytest, com um NodeODM falso
 ```bash
 npm install && pip install -r requirements.txt pytest pillow
 docker run -d -p 127.0.0.1:3000:3000 opendronemap/nodeodm
-uvicorn --factory app.main:criar_app --port 8090 --reload
+python -m app
 python -m pytest testes
 ```
 
@@ -81,6 +100,7 @@ node demo/gerar.mjs 360 demo/capturas     # ou: node demo/gerar.mjs fotos demo/c
 
 ## Limites conhecidos
 
-- Não há login. O aplicativo só atende este computador; não o exponha na internet.
+- No computador não há login: a porta 8090 só atende ele mesmo. A porta 8091 atende a rede Wi-Fi e exige celular
+  pareado, mas sem criptografia; use em rede de confiança e nunca exponha nenhuma das duas na internet.
 - O link de uma vista abre neste computador, não é um link público.
 - O próprio aplicativo gera malha com textura. Splats são só importados.

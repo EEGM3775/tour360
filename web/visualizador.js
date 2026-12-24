@@ -19,7 +19,7 @@ let ferramenta = null, medidas = [], rascunho = [];
 let yaw = 0, pitch = 0;
 
 // ---------- cena ----------
-const render = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+const render = new THREE.WebGLRenderer({ antialias: true });
 render.setPixelRatio(Math.min(devicePixelRatio, 2));
 render.localClippingEnabled = true;
 $('tela').append(render.domElement);

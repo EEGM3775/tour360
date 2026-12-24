@@ -2,8 +2,9 @@ name: tour360
 services:
   app:
     build: .
-    # só este computador acessa; o aplicativo não tem login
-    ports: ["127.0.0.1:8090:8090"]
+    ports:
+      - "127.0.0.1:8090:8090" # só este computador, sem senha
+      - "8091:8091" # rede Wi-Fi, só celular pareado; apague esta linha se não usa o aplicativo
     volumes: ["./dados:/dados"]
     depends_on: [motor]
     restart: unless-stopped
